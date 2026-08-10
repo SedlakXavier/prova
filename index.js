@@ -1,4 +1,3 @@
-
 /* 
 Instale as bibliotecas e o cliente de API:
 npm init
@@ -6,125 +5,149 @@ npm i express
 Procure pela extensão RapidAPI Client no VSCode.
 */
 // Para executar a API no terminal: node index.js
-// Link para testar a API: http://localhost:3000/rota
+// Link para testar a API: http://localhost:3000/filmes
 const express = require("express")
+const fs = require("fs")
+const path = require("path")
+
 const app = express()
-const port = 3000
-app.use(express.json()) // configura API para usar JSON.
-const fs = require('fs') // importa leitura e escrita de arquivos.
+const port = process.env.PORT || 3000
+const DB_PATH = path.join(__dirname, "filmes.json")
+const API_KEY = process.env.API_KEY
 
+app.use(express.json({ limit: "100kb" }))
 
+// Autenticação por chave de API para as rotas de escrita.
+function autenticar(req, res, next) {
+  if (!API_KEY) {
+    return res.status(503).json({ resposta: "API_KEY não configurada no servidor" })
+  }
+  const chave = req.get("x-api-key")
+  if (chave !== API_KEY) {
+    return res.status(401).json({ resposta: "Não autorizado" })
+  }
+  next()
+}
 
+function lerFilmes() {
+  if (!fs.existsSync(DB_PATH)) return []
+  const dados = JSON.parse(fs.readFileSync(DB_PATH, "utf-8"))
+  return Array.isArray(dados) ? dados : []
+}
 
-// Execução da API:
-app.listen(port, ()=>{
-    console.log("API rodando na porta " + port)
+function salvarFilmes(filmes) {
+  fs.writeFileSync(DB_PATH, JSON.stringify(filmes, null, 2))
+}
+
+// Aceita apenas os campos conhecidos, com os tipos esperados.
+function validarFilme(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { erro: "Body inválido" }
+  }
+  const { titulo, ano, genero, diretor, imdb } = body
+
+  if (typeof titulo !== "string" || titulo.trim().length === 0 || titulo.length > 200) {
+    return { erro: "Campo 'titulo' inválido" }
+  }
+  if (!Number.isInteger(ano) || ano < 1888 || ano > 2200) {
+    return { erro: "Campo 'ano' inválido" }
+  }
+  if (typeof genero !== "string" || genero.trim().length === 0 || genero.length > 100) {
+    return { erro: "Campo 'genero' inválido" }
+  }
+  if (typeof diretor !== "string" || diretor.trim().length === 0 || diretor.length > 200) {
+    return { erro: "Campo 'diretor' inválido" }
+  }
+  if (typeof imdb !== "number" || !Number.isFinite(imdb) || imdb < 0 || imdb > 10) {
+    return { erro: "Campo 'imdb' inválido" }
+  }
+
+  return {
+    filme: {
+      titulo: titulo.trim(),
+      ano,
+      genero: genero.trim(),
+      diretor: diretor.trim(),
+      imdb
+    }
+  }
+}
+
+app.post("/filmes/cadastro", autenticar, (req, res) => {
+  const { erro, filme } = validarFilme(req.body)
+  if (erro) {
+    return res.status(400).json({ resposta: erro })
+  }
+
+  try {
+    const filmes = lerFilmes()
+    const proximoId = filmes.reduce((maior, f) => Math.max(maior, Number(f.id) || 0), 0) + 1
+    const novoFilme = { id: proximoId, ...filme }
+
+    filmes.push(novoFilme)
+    salvarFilmes(filmes)
+
+    res.status(201).json({ resposta: "filme cadastrado com sucesso!", filme: novoFilme })
+  } catch (error) {
+    console.error(error)
+    res.status(500).json({ resposta: "Erro interno no servidor" })
+  }
 })
 
-app.post("/filmes/cadastro", (req, res) => {
-  const filmes = req.body;
-
-  if (!filmes || Object.keys(filmes).length === 0) {
-    return res.status(400).json({ resposta: "Body não preenchido" });
-  }
-
+app.get("/filmes", (req, res) => {
   try {
-    let filmes = [];
-
-    if (fs.existsSync('filmes.json')) {
-      const data = fs.readFileSync('filmes.json', 'utf-8');
-      filmes = JSON.parse(data);
-    }
-
-    filmes.push(filmes);
-
-    fs.writeFileSync('filmes.json', JSON.stringify(bd, null, 2));
-
-    console.log('✅ filmes cadastrado:', filmess);
-
-    res.status(201).json({ resposta: "filmes cadastrado com sucesso!" });
-
+    res.status(200).json(lerFilmes())
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ resposta: "Erro interno no servidor" });
-  }
-});
-
-app.get ("/filmes", (req, res )=> {
-  try {
-    const filmes = JSON.parse (fs.readFileSync('filmes.json', 'utf-8'))
-    res.status(200).json(filmes)
-  } catch (error) {
-    res.status(500).json ({resposta:error.message})
-
+    console.error(error)
+    res.status(500).json({ resposta: "Erro interno no servidor" })
   }
 })
 
 app.get("/filmes/:id", (req, res) => {
-  const { id } = req.params;
-  try {
-    if (!fs.existsSync('filmes.json')) {
-      return res.status(404).json({ resposta: "Nenhum filme cadastrado ainda" });
-    }
-    const data = fs.readFileSync('filmes.json', 'utf-8');
-    const filmes = JSON.parse(data);
-    const idBuscado = id.replace(/[^\d]/g, '');
-    const filmesEncontrado = filmes.find(function (filmes) {
-        if (filmes.id) return false
-        const idDoFilmes= filmes.id.replace(/[^\d]/g, '')
-        return idDoFilmes === idBuscado
-    });
-    if (!filmesEncontrado) {
-      return res.status(404).json({ resposta: "filme não encontrado com este id" });
-    }
-    res.status(200).json(filmeEncontrado);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ resposta: error.message });
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ resposta: "id inválido" })
   }
-});
-
-app.delete("/filmes/:cpf", (req, res) => {
-  const { id } = req.params;
 
   try {
-    if (!fs.existsSync('filmes.json')) {
-      return res.status(404).json({ resposta: "Nenhum cliente cadastrado ainda" });
+    const filmes = lerFilmes()
+    const filmeEncontrado = filmes.find((filme) => Number(filme.id) === id)
+
+    if (!filmeEncontrado) {
+      return res.status(404).json({ resposta: "filme não encontrado com este id" })
     }
 
-    const data = fs.readFileSync('filmes.json', 'utf-8');
-    let filmes = JSON.parse(data);
+    res.status(200).json(filmeEncontrado)
+  } catch (error) {
+    console.error(error)
+    res.status(500).json({ resposta: "Erro interno no servidor" })
+  }
+})
 
-    const idBuscado = id.replace(/[^\d]/g, '');
+app.delete("/filmes/:id", autenticar, (req, res) => {
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ resposta: "id inválido" })
+  }
 
-    const index = filmes.findIndex((filme) => {
-      if (!filme.id) return false;
-      const idDoCliente = filme.id.replace(/[^\d]/g, '');
-      return idDoFilmes === idBuscado;
-    });
+  try {
+    const filmes = lerFilmes()
+    const index = filmes.findIndex((filme) => Number(filme.id) === id)
 
     if (index === -1) {
-      return res.status(404).json({ resposta: "filme não encontrado com este id" });
+      return res.status(404).json({ resposta: "filme não encontrado com este id" })
     }
 
-    const filmeRemovido = filmes.splice(index, 1)[0];
+    const filmeRemovido = filmes.splice(index, 1)[0]
+    salvarFilmes(filmes)
 
-   fs.writeFileSync('filmes.json', JSON.stringify( null, 2));
-
-    console.log(' filme removido:', filmesRemovido);
-
-    res.status(200).json({ 
-      resposta: "filmes removido com sucesso!",
-      filmesRemovido 
-    });
-
+    res.status(200).json({ resposta: "filme removido com sucesso!", filmeRemovido })
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ resposta: "Erro interno no servidor" });
+    console.error(error)
+    res.status(500).json({ resposta: "Erro interno no servidor" })
   }
-});
-
+})
 
 app.listen(port, () => {
-  console.log(` API rodando em http://localhost:${port}`);
-});
+  console.log(`API rodando em http://localhost:${port}`)
+})
