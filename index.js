@@ -26,7 +26,7 @@ app.post("/filmes/cadastro", rota((req, res) => {
   filmes.push(filme)
   salvarFilmes(filmes)
 
-  return erro(res, 201, "filme cadastrado com sucesso!")
+  return ok(res, 201, { resposta: "filme cadastrado com sucesso!" })
 }))
 
 app.get("/filmes", rota((req, res) => {
